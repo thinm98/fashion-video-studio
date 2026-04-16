@@ -1,0 +1,342 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+enum AssetKind {
+  MODEL_IMAGE
+  GARMENT_IMAGE
+  ACCESSORY_IMAGE
+  TRY_ON_IMAGE
+  VIDEO_CLIP
+  FINAL_VIDEO
+  THUMBNAIL
+}
+
+enum AssetStatus {
+  UPLOADING
+  READY
+  FAILED
+  DELETED
+}
+
+enum JobType {
+  TRY_ON
+  SCRIPT
+  VIDEO_CLIP
+  MERGE_VIDEO
+  EXPORT
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  WAITING_PROVIDER
+  SUCCEEDED
+  FAILED
+  CANCELED
+}
+
+enum ProviderName {
+  FASHN
+  FAL
+  OPENAI
+  ANTHROPIC
+  RUNWAY
+  VEO
+  LOCAL_FFMPEG
+  LOCAL_STUB
+}
+
+enum ExportKind {
+  DOWNLOAD
+  GOOGLE_DRIVE
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String?  @unique
+  name      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  projects Project[]
+  assets   Asset[]
+}
+
+model Project {
+  id          String   @id @default(cuid())
+  userId      String?
+  name        String
+  description String?
+  styleBible  Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  assets      Asset[]
+  outfits     Outfit[]
+  jobs        GenerationJob[]
+  scripts     Script[]
+  finalVideos FinalVideo[]
+  exports     Export[]
+
+  @@index([userId])
+}
+
+model Asset {
+  id          String      @id @default(cuid())
+  projectId   String
+  userId      String?
+  kind        AssetKind
+  status      AssetStatus @default(READY)
+  storageKey  String
+  publicUrl   String?
+  fileName    String
+  mimeType    String?
+  width       Int?
+  height      Int?
+  durationMs  Int?
+  sizeBytes   Int?
+  checksum    String?
+  metadata    Json?
+  sourceJobId String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  project             Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user                User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  sourceJob           GenerationJob? @relation("AssetSourceJob", fields: [sourceJobId], references: [id], onDelete: SetNull)
+  modelOutfits        Outfit[]      @relation("ModelAsset")
+  outfitItems         OutfitItem[]
+  tryOnOutputs        TryOnResult[] @relation("TryOnOutputAsset")
+  selectedTryOnInputs Script[]      @relation("SelectedTryOnAsset")
+  videoClipOutputs    VideoClip[]   @relation("VideoClipOutputAsset")
+  finalVideoOutputs   FinalVideo[]  @relation("FinalVideoOutputAsset")
+
+  @@index([projectId, kind])
+  @@index([sourceJobId])
+}
+
+model Outfit {
+  id           String   @id @default(cuid())
+  projectId    String
+  name         String
+  modelAssetId String
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  project      Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  modelAsset   Asset         @relation("ModelAsset", fields: [modelAssetId], references: [id])
+  items        OutfitItem[]
+  tryOnResults TryOnResult[]
+
+  @@index([projectId])
+  @@index([modelAssetId])
+}
+
+model OutfitItem {
+  id        String   @id @default(cuid())
+  outfitId  String
+  assetId   String
+  category  String
+  layer     Int      @default(0)
+  sortOrder Int      @default(0)
+  notes     String?
+
+  outfit    Outfit   @relation(fields: [outfitId], references: [id], onDelete: Cascade)
+  asset     Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@index([outfitId])
+  @@index([assetId])
+}
+
+model TryOnResult {
+  id            String   @id @default(cuid())
+  projectId     String
+  outfitId      String
+  jobId         String
+  outputAssetId String
+  provider      ProviderName
+  rank          Int      @default(0)
+  score         Float?
+  selected      Boolean  @default(false)
+  prompt        String?
+  negativePrompt String?
+  metadata      Json?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  outfit      Outfit        @relation(fields: [outfitId], references: [id], onDelete: Cascade)
+  job         GenerationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  outputAsset Asset         @relation("TryOnOutputAsset", fields: [outputAssetId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, outfitId])
+  @@index([jobId])
+  @@index([outputAssetId])
+}
+
+model Script {
+  id                   String   @id @default(cuid())
+  projectId            String
+  jobId                String?
+  selectedTryOnAssetId String
+  title                String
+  version              Int      @default(1)
+  status               String   @default("draft")
+  styleBible           Json?
+  shotList             Json
+  promptVersion        String
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  project            Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  job                GenerationJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  selectedTryOnAsset Asset          @relation("SelectedTryOnAsset", fields: [selectedTryOnAssetId], references: [id])
+  videoClips         VideoClip[]
+  finalVideos        FinalVideo[]
+
+  @@index([projectId])
+  @@index([selectedTryOnAssetId])
+}
+
+model VideoClip {
+  id            String       @id @default(cuid())
+  projectId     String
+  scriptId      String
+  jobId         String?
+  outputAssetId String?
+  shotIndex     Int
+  status        JobStatus    @default(PENDING)
+  provider      ProviderName @default(LOCAL_STUB)
+  durationMs    Int?
+  prompt        String
+  negativePrompt String?
+  metadata      Json?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  script      Script         @relation(fields: [scriptId], references: [id], onDelete: Cascade)
+  job         GenerationJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  outputAsset Asset?         @relation("VideoClipOutputAsset", fields: [outputAssetId], references: [id], onDelete: SetNull)
+
+  @@unique([scriptId, shotIndex])
+  @@index([projectId])
+  @@index([jobId])
+}
+
+model FinalVideo {
+  id            String    @id @default(cuid())
+  projectId     String
+  scriptId      String
+  jobId         String?
+  outputAssetId String?
+  status        JobStatus @default(PENDING)
+  durationMs    Int?
+  clipOrder     Json?
+  metadata      Json?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  project     Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  script      Script         @relation(fields: [scriptId], references: [id], onDelete: Cascade)
+  job         GenerationJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  outputAsset Asset?         @relation("FinalVideoOutputAsset", fields: [outputAssetId], references: [id], onDelete: SetNull)
+  exports     Export[]
+
+  @@index([projectId])
+  @@index([scriptId])
+}
+
+model GenerationJob {
+  id             String    @id @default(cuid())
+  projectId      String?
+  type           JobType
+  status         JobStatus @default(PENDING)
+  priority       Int       @default(0)
+  attempts       Int       @default(0)
+  maxAttempts    Int       @default(3)
+  runAfter       DateTime  @default(now())
+  lockedAt       DateTime?
+  startedAt      DateTime?
+  completedAt    DateTime?
+  canceledAt     DateTime?
+  input          Json?
+  output         Json?
+  error          String?
+  idempotencyKey String?   @unique
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  project             Project?              @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  outputAssets        Asset[]               @relation("AssetSourceJob")
+  tryOnResults        TryOnResult[]
+  scripts             Script[]
+  videoClips          VideoClip[]
+  finalVideos         FinalVideo[]
+  exports             Export[]
+  events              JobEvent[]
+  providerInvocations ProviderInvocation[]
+
+  @@index([status, runAfter, priority])
+  @@index([projectId])
+}
+
+model JobEvent {
+  id        String    @id @default(cuid())
+  jobId     String
+  status    JobStatus
+  message   String
+  details   Json?
+  createdAt DateTime  @default(now())
+
+  job       GenerationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, createdAt])
+}
+
+model ProviderInvocation {
+  id              String       @id @default(cuid())
+  jobId           String
+  provider        ProviderName
+  externalJobId   String?
+  status          String
+  requestPayload  Json?
+  responsePayload Json?
+  costCents       Int?
+  latencyMs       Int?
+  error           String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  job             GenerationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId])
+  @@index([provider, externalJobId])
+}
+
+model Export {
+  id           String     @id @default(cuid())
+  projectId    String
+  finalVideoId String
+  jobId        String?
+  kind         ExportKind
+  status       JobStatus  @default(PENDING)
+  destination  String?
+  outputUrl    String?
+  metadata     Json?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  project      Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  finalVideo   FinalVideo     @relation(fields: [finalVideoId], references: [id], onDelete: Cascade)
+  job          GenerationJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+  @@index([finalVideoId])
+  @@index([jobId])
+}
